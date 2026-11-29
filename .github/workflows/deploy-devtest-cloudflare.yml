@@ -76,6 +76,7 @@ jobs:
           # Worker and the Cloudflare edge are in front of devtest, unlike the
           # old Pages preview.
           PUBLIC_INDEXABLE: 'false'
+          PUBLIC_GALLERY_ENABLED: 'true'
           # Stamped so `curl -s <devtest>/ | grep app-commit` says which commit
           # the preview is serving. No version tag — devtest is never a release.
           PUBLIC_APP_COMMIT: ${{ github.sha }}

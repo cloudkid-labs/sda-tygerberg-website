@@ -5,9 +5,12 @@ import { Logo } from './Logo';
 import { LanguageToggle } from './LanguageToggle';
 import { withBase } from '../../lib/base';
 
-type NavKey = 'navAbout' | 'navBeliefs' | 'navMinistries' | 'navEvents' | 'navVisit' | 'navConnect' | 'navResources';
+type NavKey = 'navAbout' | 'navBeliefs' | 'navMinistries' | 'navEvents' | 'navVisit' | 'navConnect' | 'navResources' | 'navGallery';
 
 const navLinks: { key: NavKey; href: string }[] = [
+  ...(import.meta.env.PUBLIC_GALLERY_ENABLED === 'true' ? [
+    { key: 'navGallery' as const, href: withBase('/gallery/') },
+  ] : []),
   { key: 'navAbout', href: '#oor' },
   { key: 'navBeliefs', href: '#glo' },
   { key: 'navMinistries', href: '#week' },

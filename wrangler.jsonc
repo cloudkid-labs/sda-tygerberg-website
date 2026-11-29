@@ -2,6 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tygerberg-sda-website",
   "main": "src/worker/index.ts",
+  "images": { "binding": "IMAGES" },
+  // Gallery images and records use the existing site-local CMS bucket.
   "compatibility_date": "2025-01-09",
   "assets": {
     "directory": "./dist",
@@ -274,6 +276,7 @@
   // keyless embed-page scrape, which needs no secret.
   "env": {
     "devtest": {
+      "images": { "binding": "IMAGES" },
       "name": "tygerberg-sda-website-devtest",
       "routes": [{ "pattern": "tygerberg-sda.cloudkid.link", "custom_domain": true }],
       "define": {

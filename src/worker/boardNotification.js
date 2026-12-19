@@ -1,10 +1,6 @@
-import {
-  boardNotificationUrl,
-  type BoardNotificationEnquiry,
-  type BoardNotificationSite,
-} from '@cloudkid-labs/sda-church-site-core/board-notification';
+import { boardNotificationUrl, renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
 
-// Mirrors the Board Mail website tokens. Email clients need literal, inline colors.
+// Matches the SDA sites' Board Mail website tokens. Email clients need literal, inline colors.
 const PALETTE = {
   paper: '#f6f2e9',
   surface: '#fffdf8',
@@ -15,16 +11,16 @@ const PALETTE = {
 };
 const linkStyle = `color:${PALETTE.accent};font-weight:700;text-decoration:underline`;
 
-function esc(value: string): string {
+function esc(value) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function lines(value: string): string {
+function lines(value) {
   return esc(value).replace(/\r\n?|\n/g, '<br>');
 }
 
-export function renderTygerbergBoardHtml(site: BoardNotificationSite, enquiry: BoardNotificationEnquiry): string {
+function renderBoardHtml(site, enquiry) {
   const login = esc(boardNotificationUrl(site.origin, site.loginPath ?? '/login'));
   const { paper, surface, rule, ink, secondary, accent } = PALETTE;
   const guide = (site.screenshots ?? []).map(({ path, label }) => {
@@ -64,9 +60,22 @@ Phone: ${esc(enquiry.phone || '(not provided)')}</p>
 ${guide ? `<h2 style="margin:0 0 12px;color:${accent};font-size:19px">Sign-in guide</h2>\n${guide}` : ''}
 <p style="margin:24px 0 0;padding-top:14px;border-top:1px solid ${rule};color:${secondary};font-size:14px">${[
     site.name, site.email, site.address, new URL(site.origin).hostname,
-  ].filter((value): value is string => Boolean(value)).map(esc).join('<br>')}</p>
+  ].filter(Boolean).map(esc).join('<br>')}</p>
 </td></tr></table>
 </td></tr></table>
 </body>
 </html>`;
+}
+
+export const BOARD_MAIL_LOGIN_GUIDE = [
+  { label: 'Step 1: Open the menu on mobile', path: '/images/login/board-mail-sign-in-1-open-menu.png' },
+  { label: 'Step 2: Select Sign in (Teken in)', path: '/images/login/board-mail-sign-in-2-select-sign-in.png' },
+  { label: 'Step 3: Select Continue with Google', path: '/images/login/board-mail-sign-in-3-continue-with-google.png' },
+];
+
+/** Build a hosted-image notification without changing delivery or consent handling. */
+export async function buildBoardNotification(site, enquiry) {
+  const boardSite = { ...site, screenshots: site.screenshots ?? BOARD_MAIL_LOGIN_GUIDE };
+  const { subject, text } = renderBoardNotification(boardSite, enquiry);
+  return { subject, text, html: renderBoardHtml(boardSite, enquiry) };
 }

@@ -1,8 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { ContactTopic } from './contact';
-import { renderTygerbergBoardHtml } from './boardNotificationHtml';
-import { renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
+import { buildBoardNotification } from './boardNotification.js';
 
 export type ContactEmailEnv = {
   /**
@@ -92,17 +91,11 @@ const NOTIFICATION_TOPICS: Record<ContactTopic, string> = {
   'bible-study': 'Bible study',
 };
 
-const LOGIN_SCREENSHOTS = [
-  { label: 'Step 1: Open the menu on mobile', file: 'board-mail-sign-in-1-open-menu.png' },
-  { label: 'Step 2: Select Sign in (Teken in)', file: 'board-mail-sign-in-2-select-sign-in.png' },
-  { label: 'Step 3: Select Continue with Google', file: 'board-mail-sign-in-3-continue-with-google.png' },
-].map(({ file, label }) => ({ label, path: `/images/login/${file}` }));
 const NOTIFICATION_SITE = {
   name: 'Tygerberg SDA Church',
   origin: SITE_ORIGIN,
   email: 'welkom@sdatygerberg.co.za',
   address: '54 Boston St, Boston, Cape Town, 7530',
-  screenshots: LOGIN_SCREENSHOTS,
 };
 
 /**
@@ -143,9 +136,7 @@ export async function sendContactEmail(
     name: fields.name, email: fields.email, phone: fields.phone, message: fields.message,
     topic: label, submittedAt, recordId,
   };
-  // Core supplies the original plain-text fallback; the styled HTML is the primary body.
-  const { subject, text } = renderBoardNotification(NOTIFICATION_SITE, enquiry);
-  const html = renderTygerbergBoardHtml(NOTIFICATION_SITE, enquiry);
+  const { subject, text, html } = await buildBoardNotification(NOTIFICATION_SITE, enquiry);
   let notified = 0;
   for (const to of recipients) {
     try {

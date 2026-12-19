@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { ContactTopic } from './contact';
+import { boardNotificationUrl, renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
 
 export type ContactEmailEnv = {
   /**
@@ -9,6 +10,8 @@ export type ContactEmailEnv = {
    * binding as "email not configured" rather than crashing.
    */
   EMAIL?: SendEmail;
+  /** The site's static assets, without a public Worker subrequest. */
+  ASSETS?: Fetcher;
   /**
    * Where enquiries land. A **verified destination address** on the Cloudflare
    * account — sends to those are free on every plan and skip the sending quota
@@ -35,7 +38,7 @@ export type ContactEmailEnv = {
 };
 
 /**
- * Church-facing labels, in Afrikaans like the rest of what the church reads.
+ * Topic labels for the existing Afrikaans archive copy.
  *
  * Deliberately not in `src/data/` with the site copy: that module is part of
  * the client i18n bundle, and importing it here would pull React-side copy into
@@ -84,61 +87,58 @@ function body(fields: Record<string, string>, submittedAt: string, recordId?: st
   return lines.join('\n');
 }
 
-/**
- * What the Gmail receivers get: the full enquiry plus the login link, so the
- * message is readable right in the inbox while the /kerkraad thread stays the
- * working copy. Closes by pointing at the attached login screenshots, then
- * the church signature in plain text.
- */
-function notificationBody(fields: Record<string, string>, submittedAt: string, recordId?: string): string {
-  return [
-    body(fields, submittedAt, recordId),
-    '',
-    'Teken in by https://sdatygerberg.co.za/login om dit in die inkassie te lees.',
-    'Die aangehegte media wys hoe om aan te meld.',
-    '',
-    '—',
-    'Tygerberg SDA Kerk',
-    'welkom@sdatygerberg.co.za',
-    '54 Boston St, Boston, Kaapstad, 7530 · sdatygerberg.co.za',
-  ].join('\n');
-}
+const SITE_ORIGIN = 'https://sdatygerberg.co.za';
+const NOTIFICATION_TOPICS: Record<ContactTopic, string> = {
+  connect: 'Connect',
+  'bible-study': 'Bible study',
+};
+
+const LOGIN_SCREENSHOTS = [
+  { label: 'Desktop: find the sign-in button', file: 'meld-aan-desktop.png' },
+  { label: 'Mobile, step 1: open the menu', file: 'meld-aan-mobile-1.png' },
+  { label: 'Mobile, step 2: tap the sign-in button', file: 'meld-aan-mobile-2.png' },
+].map(({ file, label }) => ({
+  file, label, path: `/images/login/${file}`,
+  contentId: `tygerberg-login-${file}@sdatygerberg.co.za`,
+}));
+const NOTIFICATION_SITE = {
+  name: 'Tygerberg SDA Church',
+  origin: SITE_ORIGIN,
+  email: 'welkom@sdatygerberg.co.za',
+  address: '54 Boston St, Boston, Cape Town, 7530',
+  screenshots: LOGIN_SCREENSHOTS,
+};
 
 /**
- * Login screenshots attached to the notification so the receiver sees how
- * to sign in. Public static assets, fetched from the site's own origin at
- * send time — best-effort: a failed load sends the notification without them
- * rather than failing the channel. The loader is a parameter so tests can
- * stub the bytes instead of hitting the network. Typed as EmailAttachment so
- * the compiler guards the shape the send_email binding actually reads —
- * `attachments` with filename/type, not a stray `attachment` key.
+ * The attachment is optional: all messages include the direct screenshot
+ * links. Use the static-assets binding rather than fetching our own site
+ * through the public network while handling a contact submission.
  */
-const ATTACHMENT_PATHS = [
-  '/images/login/meld-aan-desktop.png',
-  '/images/login/meld-aan-mobile-1.png',
-  '/images/login/meld-aan-mobile-2.png',
-];
-
-async function loadAttachments(
-  origin: string,
-  load: typeof fetch = fetch,
-): Promise<EmailAttachment[]> {
-  const out: EmailAttachment[] = [];
-  for (const path of ATTACHMENT_PATHS) {
+async function loadAttachments(assets: Fetcher | undefined): Promise<EmailAttachment[]> {
+  if (!assets) return [];
+  const images = await Promise.all(LOGIN_SCREENSHOTS.map(async ({ file, path, contentId }) => {
     try {
-      const res = await load(`${origin}${path}`, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) throw new Error(String(res.status));
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.length === 0 || buf.length > 5 * 1024 * 1024) throw new Error('size');
-      let s = '';
-      for (const b of buf) s += String.fromCharCode(b);
-      const filename = path.split('/').pop();
-      if (filename) out.push({ disposition: 'attachment', filename, type: 'image/png', content: btoa(s) });
+      const res = await assets.fetch(new Request(boardNotificationUrl(SITE_ORIGIN, path)));
+      if (!res.ok || res.headers.get('content-type')?.split(';')[0] !== 'image/png') {
+        throw new Error(`unexpected asset response (${res.status})`);
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) throw new Error('size');
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return {
+        disposition: 'inline',
+        contentId,
+        filename: file,
+        type: 'image/png',
+        content: btoa(binary),
+      } satisfies EmailAttachment;
     } catch {
-      console.error(`contact send: attachment skipped path=${path}`);
+      console.error(`contact send: attachment skipped file=${file}`);
+      return null;
     }
-  }
-  return out;
+  }));
+  return images.filter((image) => image !== null);
 }
 
 /**
@@ -157,14 +157,14 @@ export async function sendContactEmail(
   fields: Record<string, string>,
   submittedAt: string,
   recordId?: string,
-  origin?: string,
-  load: typeof fetch = fetch,
 ): Promise<boolean> {
   const { EMAIL, CONTACT_EMAIL_TO, CONTACT_EMAIL_FROM, CONTACT_EMAIL_BCC } = env;
   if (!EMAIL || !CONTACT_EMAIL_TO || !CONTACT_EMAIL_FROM) return false;
 
   const startedAt = Date.now();
-  const label = TOPIC_LABELS[fields.topic as ContactTopic] ?? 'Navraag';
+  const topic = fields.topic as ContactTopic;
+  const label = NOTIFICATION_TOPICS[topic] ?? 'Enquiry';
+  const archiveLabel = TOPIC_LABELS[topic] ?? 'Navraag';
 
   // One notification per address — `to` takes a single address on the
   // Workers send binding. Notified when any of them got it; only when every
@@ -175,15 +175,21 @@ export async function sendContactEmail(
       ` archive=${CONTACT_EMAIL_BCC ?? 'unset'} topic=${fields.topic}` +
       ` record=${recordId ?? 'absent'}`,
   );
-  const attachments = origin ? await loadAttachments(origin, load).catch(() => []) : [];
+  const attachments = await loadAttachments(env.ASSETS);
+  const { subject, text, html } = renderBoardNotification(
+    NOTIFICATION_SITE,
+    { ...fields, topic: label, submittedAt, recordId },
+    { inlineContentIds: attachments.flatMap((image) => image.contentId ? [image.contentId] : []) },
+  );
   let notified = 0;
   for (const to of recipients) {
     try {
       await EMAIL.send({
         to,
         from: CONTACT_EMAIL_FROM,
-        subject: `Nuwe boodskap — ${label}: ${headerSafe(fields.name, 60)} — meld aan om te lees`,
-        text: notificationBody(fields, submittedAt, recordId),
+        subject,
+        text,
+        html,
         ...(attachments.length > 0 ? { attachments } : {}),
       });
       notified++;
@@ -209,7 +215,7 @@ export async function sendContactEmail(
       await EMAIL.send({
         to: addr,
         from: CONTACT_EMAIL_FROM,
-        subject: `Webwerf — ${label}: ${headerSafe(fields.name, 60)}`,
+        subject: `Webwerf — ${archiveLabel}: ${headerSafe(fields.name, 60)}`,
         ...(fields.email ? { replyTo: fields.email } : {}),
         text: body(fields, submittedAt, recordId),
       });

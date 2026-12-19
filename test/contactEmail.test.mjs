@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
+import { readFile } from 'node:fs/promises';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import { sendContactEmail } from '../src/worker/contactEmail.ts';
 
 /*
  * Two sends: the Gmail receivers get the full enquiry plus the login link
- * (with the login screenshots attached), and each archive address gets the
+ * (with hosted sign-in screenshots), and each archive address gets the
  * same full enquiry for the R2 record. The archive send is best-effort; a
  * failed notification fails the channel.
  */
@@ -37,14 +38,6 @@ function fakeEmail({ failWith = null } = {}) {
       },
     },
   };
-}
-
-/** Fixture bytes standing in for the login screenshots. */
-function fakeImages(bytes = new Uint8Array([137, 80, 78, 71])) {
-  return { async fetch(request) {
-    assert.match(request.url, /^https:\/\/sdatygerberg\.co\.za\/images\/login\//);
-    return new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
-  } };
 }
 
 let logged;
@@ -103,54 +96,30 @@ describe('sendContactEmail configuration', () => {
     assert.match(f.sent[1].subject, /Enquiry/);
   });
 
-  test('the notification carries the login screenshots as attachments', async () => {
+  test('shows the three hosted screenshots in order without MIME attachments', async () => {
     const f = fakeEmail();
-    await sendContactEmail({ ...baseEnv(), ...f, ASSETS: fakeImages() }, fields(), AT);
-    assert.equal(f.sent[0].attachments.length, 3);
-    assert.deepEqual(
-      f.sent[0].attachments.map((a) => a.filename),
-      ['board-mail-sign-in-1-open-menu.png', 'board-mail-sign-in-2-select-sign-in.png', 'board-mail-sign-in-3-continue-with-google.png'],
-    );
-    assert.ok(f.sent[0].attachments.every((a) => typeof a.content === 'string' && a.content.length > 0));
-    assert.ok(f.sent[0].attachments.every((a) => a.disposition === 'inline' && a.type === 'image/png'));
-    assert.ok(f.sent[0].attachments.every((a) => a.content === 'iVBORw=='));
-    for (const a of f.sent[0].attachments) {
-      assert.ok(f.sent[0].text.includes(`https://sdatygerberg.co.za/images/login/${a.filename}`));
-      assert.ok(f.sent[0].html.includes(`src="cid:${a.contentId}"`));
-      assert.ok(f.sent[0].html.includes(`href="https://sdatygerberg.co.za/images/login/${a.filename}"`));
+    await sendContactEmail({ ...baseEnv(), ...f }, fields(), AT);
+    const [mail] = f.sent;
+    assert.ok(!('attachments' in mail));
+    assert.ok(!mail.html.includes('cid:'));
+    assert.equal((mail.html.match(/<img src=/g) ?? []).length, 3);
+    const filenames = [
+      'board-mail-sign-in-1-open-menu.png',
+      'board-mail-sign-in-2-select-sign-in.png',
+      'board-mail-sign-in-3-continue-with-google.png',
+    ];
+    let last = -1;
+    for (const name of filenames) {
+      const path = `/images/login/${name}`;
+      const png = await readFile(new URL(`../public${path}`, import.meta.url));
+      assert.equal(png.subarray(1, 4).toString(), 'PNG');
+      const url = `https://sdatygerberg.co.za${path}`;
+      const next = mail.html.indexOf(`src="${url}"`);
+      assert.ok(next > last);
+      last = next;
+      assert.ok(mail.html.includes(`href="${url}"`));
+      assert.ok(mail.text.includes(url));
     }
-  });
-
-  test('a failed image load sends the notification without attachments', async () => {
-    const f = fakeEmail();
-    const ASSETS = {
-      async fetch(request) {
-        if (request.url.endsWith('board-mail-sign-in-1-open-menu.png')) throw new Error('unavailable');
-        if (request.url.endsWith('board-mail-sign-in-2-select-sign-in.png')) return new Response('not found', { status: 404 });
-        return new Response('<html>not an image</html>', { headers: { 'Content-Type': 'text/html' } });
-      },
-    };
-    assert.equal(await sendContactEmail({ ...baseEnv(), ...f, ASSETS }, fields(), AT), true);
-    assert.ok(!('attachments' in f.sent[0]));
-    assert.equal((f.sent[0].text.match(/https:\/\/sdatygerberg\.co\.za\/images\/login\//g) ?? []).length, 3);
-    assert.doesNotMatch(f.sent[0].text, /attached/i);
-    assert.doesNotMatch(f.sent[0].html, /src="cid:/);
-    assert.equal((f.sent[0].html.match(/href="https:\/\/sdatygerberg\.co\.za\/images\/login\//g) ?? []).length, 3);
-  });
-
-  test('references only successfully loaded inline attachments', async () => {
-    const f = fakeEmail();
-    const ASSETS = {
-      async fetch(request) {
-        return request.url.endsWith('board-mail-sign-in-1-open-menu.png')
-          ? fakeImages().fetch(request)
-          : new Response(null, { status: 404 });
-      },
-    };
-    await sendContactEmail({ ...baseEnv(), ...f, ASSETS }, fields(), AT);
-    assert.equal(f.sent[0].attachments.length, 1);
-    assert.equal((f.sent[0].html.match(/src="cid:/g) ?? []).length, 1);
-    assert.match(f.sent[0].html, /board-mail-sign-in-3-continue-with-google\.png/);
   });
 
   test('escapes visitor content in HTML without changing the text version', async () => {

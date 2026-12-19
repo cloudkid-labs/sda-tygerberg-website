@@ -1,5 +1,4 @@
 import { strict as assert } from 'node:assert';
-import { readFile } from 'node:fs/promises';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import { handleContact } from '../src/worker/contact.ts';
 
@@ -33,14 +32,6 @@ function emailEnv(over = {}) {
     env: {
       CONTACT_EMAIL_TO: 'to@church.test',
       CONTACT_EMAIL_FROM: 'from@church.test',
-      ASSETS: {
-        async fetch(request) {
-          const { pathname } = new URL(request.url);
-          assert.match(pathname, /^\/images\/login\/[a-z0-9-]+\.png$/);
-          const bytes = await readFile(new URL(`../public${pathname}`, import.meta.url));
-          return new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
-        },
-      },
       EMAIL: {
         async send(msg) {
           sent.push(msg);
@@ -222,13 +213,17 @@ describe('handleContact delivery — C-31, C-34', () => {
     assert.equal(sent[0].to, 'to@church.test');
     assert.equal(sent[0].subject, 'New website message: Connect from Jan');
     assert.match(sent[0].text, /https:\/\/sdatygerberg\.co\.za\/login/);
-    assert.equal(sent[0].attachments.length, 3);
-    for (const { filename, content, contentId, disposition } of sent[0].attachments) {
-      assert.equal(disposition, 'inline');
-      assert.ok(sent[0].html.includes(`src="cid:${contentId}"`));
-      const expected = await readFile(new URL(`../public/images/login/${filename}`, import.meta.url));
-      assert.deepEqual(Buffer.from(content, 'base64'), expected);
-      assert.ok(sent[0].text.includes(`https://sdatygerberg.co.za/images/login/${filename}`));
+    assert.ok(!('attachments' in sent[0]));
+    assert.doesNotMatch(sent[0].html, /cid:/);
+    assert.equal((sent[0].html.match(/<img src=/g) ?? []).length, 3);
+    for (const filename of [
+      'board-mail-sign-in-1-open-menu.png',
+      'board-mail-sign-in-2-select-sign-in.png',
+      'board-mail-sign-in-3-continue-with-google.png',
+    ]) {
+      const url = `https://sdatygerberg.co.za/images/login/${filename}`;
+      assert.ok(sent[0].html.includes(`src="${url}"`));
+      assert.ok(sent[0].text.includes(url));
     }
     assert.ok(sent[0].text.includes('Hallo'));
     assert.ok(sent[0].text.includes('jan@example.co.za'));

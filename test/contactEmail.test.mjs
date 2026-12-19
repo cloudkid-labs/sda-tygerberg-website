@@ -41,10 +41,10 @@ function fakeEmail({ failWith = null } = {}) {
 
 /** Fixture bytes standing in for the login screenshots. */
 function fakeImages(bytes = new Uint8Array([137, 80, 78, 71])) {
-  return async (url) => {
-    assert.match(String(url), /\/images\/login\//);
-    return new Response(bytes, { status: 200 });
-  };
+  return { async fetch(request) {
+    assert.match(request.url, /^https:\/\/sdatygerberg\.co\.za\/images\/login\//);
+    return new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
+  } };
 }
 
 let logged;
@@ -80,46 +80,87 @@ describe('sendContactEmail configuration', () => {
     const msg = f.sent[0];
     assert.equal(msg.to, 'sdatygerbergklerk@gmail.com');
     assert.equal(msg.from, 'welkom@sdatygerberg.co.za');
-    assert.match(msg.subject, /Verbind/);
-    assert.match(msg.subject, /Jan van Wyk/);
-    assert.match(msg.subject, /meld aan om te lees/);
+    assert.equal(msg.subject, 'New website message: Connect from Jan van Wyk');
     assert.match(msg.text, /Hallo, ek wil graag meer weet\./);
     assert.match(msg.text, /jan@example.co.za/);
     assert.match(msg.text, /https:\/\/sdatygerberg\.co\.za\/login/);
-    assert.match(msg.text, /Tygerberg SDA Kerk/);
+    assert.match(msg.text, /Topic: Connect/);
+    assert.match(msg.text, /Name: Jan van Wyk/);
+    assert.match(msg.text, /Phone: \(not provided\)/);
+    assert.match(msg.text, /Consent given: yes/);
+    assert.match(msg.text, /Tygerberg SDA Church/);
+    assert.match(msg.text, /Cape Town/);
+    assert.doesNotMatch(msg.text, /Nuwe navraag|Onderwerp|Toestemming gegee|aangehegte media/);
     assert.match(msg.text, new RegExp(AT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.ok(!('replyTo' in msg));
   });
 
-  test('uses the bible-study label for that topic, Navraag for an unknown one', async () => {
+  test('uses English topic labels and an English fallback', async () => {
     const f = fakeEmail();
     await sendContactEmail({ ...baseEnv(), ...f }, fields({ topic: 'bible-study' }), AT);
-    assert.match(f.sent[0].subject, /Bybelstudie/);
+    assert.match(f.sent[0].subject, /Bible study/);
     await sendContactEmail({ ...baseEnv(), ...f }, fields({ topic: 'other' }), AT);
-    assert.match(f.sent[1].subject, /Navraag/);
+    assert.match(f.sent[1].subject, /Enquiry/);
   });
 
   test('the notification carries the login screenshots as attachments', async () => {
     const f = fakeEmail();
-    await sendContactEmail({ ...baseEnv(), ...f }, fields(), AT, undefined, 'https://x', fakeImages());
+    await sendContactEmail({ ...baseEnv(), ...f, ASSETS: fakeImages() }, fields(), AT);
     assert.equal(f.sent[0].attachments.length, 3);
     assert.deepEqual(
       f.sent[0].attachments.map((a) => a.filename),
       ['meld-aan-desktop.png', 'meld-aan-mobile-1.png', 'meld-aan-mobile-2.png'],
     );
     assert.ok(f.sent[0].attachments.every((a) => typeof a.content === 'string' && a.content.length > 0));
-    assert.ok(f.sent[0].attachments.every((a) => a.disposition === 'attachment' && a.type === 'image/png'));
-    assert.match(f.sent[0].text, /aangehegte media/);
+    assert.ok(f.sent[0].attachments.every((a) => a.disposition === 'inline' && a.type === 'image/png'));
+    assert.ok(f.sent[0].attachments.every((a) => a.content === 'iVBORw=='));
+    for (const a of f.sent[0].attachments) {
+      assert.ok(f.sent[0].text.includes(`https://sdatygerberg.co.za/images/login/${a.filename}`));
+      assert.ok(f.sent[0].html.includes(`src="cid:${a.contentId}"`));
+      assert.ok(f.sent[0].html.includes(`href="https://sdatygerberg.co.za/images/login/${a.filename}"`));
+    }
   });
 
   test('a failed image load sends the notification without attachments', async () => {
     const f = fakeEmail();
-    const fail = async () => new Response('no', { status: 500 });
-    assert.equal(
-      await sendContactEmail({ ...baseEnv(), ...f }, fields(), AT, undefined, 'https://x', fail),
-      true,
-    );
+    const ASSETS = {
+      async fetch(request) {
+        if (request.url.endsWith('desktop.png')) throw new Error('unavailable');
+        if (request.url.endsWith('mobile-1.png')) return new Response('not found', { status: 404 });
+        return new Response('<html>not an image</html>', { headers: { 'Content-Type': 'text/html' } });
+      },
+    };
+    assert.equal(await sendContactEmail({ ...baseEnv(), ...f, ASSETS }, fields(), AT), true);
     assert.ok(!('attachments' in f.sent[0]));
+    assert.equal((f.sent[0].text.match(/https:\/\/sdatygerberg\.co\.za\/images\/login\//g) ?? []).length, 3);
+    assert.doesNotMatch(f.sent[0].text, /attached/i);
+    assert.doesNotMatch(f.sent[0].html, /src="cid:/);
+    assert.equal((f.sent[0].html.match(/href="https:\/\/sdatygerberg\.co\.za\/images\/login\//g) ?? []).length, 3);
+  });
+
+  test('references only successfully loaded inline attachments', async () => {
+    const f = fakeEmail();
+    const ASSETS = {
+      async fetch(request) {
+        return request.url.endsWith('desktop.png')
+          ? fakeImages().fetch(request)
+          : new Response(null, { status: 404 });
+      },
+    };
+    await sendContactEmail({ ...baseEnv(), ...f, ASSETS }, fields(), AT);
+    assert.equal(f.sent[0].attachments.length, 1);
+    assert.equal((f.sent[0].html.match(/src="cid:/g) ?? []).length, 1);
+    assert.match(f.sent[0].html, /meld-aan-mobile-2\.png/);
+  });
+
+  test('escapes visitor content in HTML without changing the text version', async () => {
+    const f = fakeEmail();
+    const message = '<img src=x onerror="alert(1)"> & hello\nSecond line';
+    await sendContactEmail({ ...baseEnv(), ...f }, fields({ name: '<b>Visitor</b>', message }), AT);
+    assert.ok(f.sent[0].text.includes(message));
+    assert.match(f.sent[0].html, /&lt;b&gt;Visitor&lt;\/b&gt;/);
+    assert.ok(f.sent[0].html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; hello<br>Second line'));
+    assert.doesNotMatch(f.sent[0].html, /<img src=x/);
   });
 });
 
@@ -143,6 +184,9 @@ describe('sendContactEmail archive copy', () => {
     );
     assert.match(f.sent[1].text, /Hallo, ek wil graag meer weet\./);
     assert.match(f.sent[1].text, /Toestemming gegee: ja/);
+    assert.equal(f.sent[1].subject, 'Webwerf — Verbind: Jan van Wyk');
+    assert.ok(!('html' in f.sent[1]));
+    assert.ok(!('attachments' in f.sent[1]));
   });
 
   test('stray commas and whitespace produce no empty recipients', async () => {
@@ -174,7 +218,7 @@ describe('sendContactEmail archive copy', () => {
       'rec-123',
     );
     assert.match(f.sent[1].text, /Toestemmingsrekord: rec-123/);
-    assert.match(f.sent[0].text, /Toestemmingsrekord: rec-123/);
+    assert.match(f.sent[0].text, /Consent record: rec-123/);
   });
 
   test('an empty message prints the placeholder in the archive copy', async () => {

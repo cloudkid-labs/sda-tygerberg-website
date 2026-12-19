@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { ContactTopic } from './contact';
+import { renderTygerbergBoardHtml } from './boardNotificationHtml';
 import { renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
 
 export type ContactEmailEnv = {
@@ -138,13 +139,13 @@ export async function sendContactEmail(
       ` archive=${CONTACT_EMAIL_BCC ?? 'unset'} topic=${fields.topic}` +
       ` record=${recordId ?? 'absent'}`,
   );
-  // Use the public HTTPS screenshots in the body rather than CID parts,
-  // which some mail clients render as broken images or separate attachments.
-  const { subject, text, html } = renderBoardNotification(
-    NOTIFICATION_SITE,
-    { name: fields.name, email: fields.email, phone: fields.phone, message: fields.message, topic: label, submittedAt, recordId },
-    { showHostedImages: true },
-  );
+  const enquiry = {
+    name: fields.name, email: fields.email, phone: fields.phone, message: fields.message,
+    topic: label, submittedAt, recordId,
+  };
+  // Core supplies the original plain-text fallback; the styled HTML is the primary body.
+  const { subject, text } = renderBoardNotification(NOTIFICATION_SITE, enquiry);
+  const html = renderTygerbergBoardHtml(NOTIFICATION_SITE, enquiry);
   let notified = 0;
   for (const to of recipients) {
     try {

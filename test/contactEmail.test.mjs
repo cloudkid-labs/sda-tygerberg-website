@@ -96,6 +96,19 @@ describe('sendContactEmail configuration', () => {
     assert.match(f.sent[1].subject, /Enquiry/);
   });
 
+  test('renders a full English HTML email with the visitor message on the Board Mail beige', async () => {
+    const f = fakeEmail();
+    const message = 'Please call me.\r\nMy name is <Jan> & I am new.';
+    await sendContactEmail({ ...baseEnv(), ...f }, fields({ message }), AT, 'consent-42');
+    const [mail] = f.sent;
+    assert.match(mail.html, /^<!doctype html>\s*<html lang="en">/);
+    assert.match(mail.html, /<meta name="viewport"/);
+    assert.match(mail.html, /<h1[^>]*>Jan van Wyk<\/h1>/);
+    assert.match(mail.html, /<td bgcolor="#f6f2e9"[^>]*>\s*<h2[^>]*>Their message<\/h2>\s*<p[^>]*>Please call me\.<br>My name is &lt;Jan&gt; &amp; I am new\./);
+    assert.match(mail.html, /Consent record: consent-42/);
+    assert.ok(mail.text.includes(message));
+  });
+
   test('shows the three hosted screenshots in order without MIME attachments', async () => {
     const f = fakeEmail();
     await sendContactEmail({ ...baseEnv(), ...f }, fields(), AT);

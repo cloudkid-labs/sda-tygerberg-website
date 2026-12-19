@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { readFile } from 'node:fs/promises';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import { handleContact } from '../src/worker/contact.ts';
 
@@ -32,6 +33,14 @@ function emailEnv(over = {}) {
     env: {
       CONTACT_EMAIL_TO: 'to@church.test',
       CONTACT_EMAIL_FROM: 'from@church.test',
+      ASSETS: {
+        async fetch(request) {
+          const { pathname } = new URL(request.url);
+          assert.match(pathname, /^\/images\/login\/[a-z0-9-]+\.png$/);
+          const bytes = await readFile(new URL(`../public${pathname}`, import.meta.url));
+          return new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
+        },
+      },
       EMAIL: {
         async send(msg) {
           sent.push(msg);
@@ -67,14 +76,6 @@ beforeEach(() => {
   webhookCalls = [];
   console.log = (...args) => logged.push(args.join(' '));
   console.error = (...args) => errored.push(args.join(' '));
-  // Fixture bytes for the login screenshots the notification attaches —
-  // never the network in unit tests.
-  globalThis.fetch = async (url, init) => {
-    if (String(url).includes('/images/login/')) {
-      return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
-    }
-    return realFetch(url, init);
-  };
 });
 
 afterEach(() => {
@@ -89,11 +90,6 @@ function mockNet({ webhookOk = true, webhookThrows = false } = {}) {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
       return Response.json({ success: true, action: 'contact' });
-    }
-    // Login screenshots the notification attaches — fixture bytes, never a
-    // webhook call and never the network.
-    if (u.includes('/images/login/')) {
-      return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200 });
     }
     webhookCalls.push({ url: u, body: init?.body });
     if (webhookThrows) throw new Error('net down');
@@ -222,14 +218,21 @@ describe('handleContact delivery — C-31, C-34', () => {
     assert.equal(json.consentStored, true);
     assert.equal(sent.length, 2);
     const record = JSON.parse(store.puts[0].body);
-    // Notification: names who and what, never the message or contact details.
+    // Notification: English labels, with the original message and contact details.
     assert.equal(sent[0].to, 'to@church.test');
-    assert.match(sent[0].subject, /meld aan om te lees/);
+    assert.equal(sent[0].subject, 'New website message: Connect from Jan');
     assert.match(sent[0].text, /https:\/\/sdatygerberg\.co\.za\/login/);
     assert.equal(sent[0].attachments.length, 3);
+    for (const { filename, content, contentId, disposition } of sent[0].attachments) {
+      assert.equal(disposition, 'inline');
+      assert.ok(sent[0].html.includes(`src="cid:${contentId}"`));
+      const expected = await readFile(new URL(`../public/images/login/${filename}`, import.meta.url));
+      assert.deepEqual(Buffer.from(content, 'base64'), expected);
+      assert.ok(sent[0].text.includes(`https://sdatygerberg.co.za/images/login/${filename}`));
+    }
     assert.ok(sent[0].text.includes('Hallo'));
     assert.ok(sent[0].text.includes('jan@example.co.za'));
-    assert.ok(sent[0].text.includes('Tygerberg SDA Kerk'));
+    assert.ok(sent[0].text.includes('Tygerberg SDA Church'));
     // Archive: the full record, tied to the consent id as before.
     assert.equal(sent[1].to, 'archive@church.test');
     assert.match(sent[1].text, new RegExp(`Toestemmingsrekord: ${record.id}`));
@@ -241,7 +244,7 @@ describe('handleContact delivery — C-31, C-34', () => {
     const json = await (await handleContact(post(goodBody()), env)).json();
     assert.equal(json.outcome, 'forwarded');
     assert.equal(sent.length, 1);
-    assert.match(sent[0].text, /login om dit in die inkassie te lees/);
+    assert.match(sent[0].text, /Sign in at https:\/\/sdatygerberg\.co\.za\/login/);
   });
 
   test('the inbox copy lands in SUBMISSIONS with the full message — C-69', async () => {

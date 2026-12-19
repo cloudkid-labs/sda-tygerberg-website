@@ -178,7 +178,7 @@ export async function sendContactEmail(
   const attachments = await loadAttachments(env.ASSETS);
   const { subject, text, html } = renderBoardNotification(
     NOTIFICATION_SITE,
-    { ...fields, topic: label, submittedAt, recordId },
+    { name: fields.name, email: fields.email, phone: fields.phone, message: fields.message, topic: label, submittedAt, recordId },
     { inlineContentIds: attachments.flatMap((image) => image.contentId ? [image.contentId] : []) },
   );
   let notified = 0;

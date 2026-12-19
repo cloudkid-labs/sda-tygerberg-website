@@ -94,9 +94,9 @@ const NOTIFICATION_TOPICS: Record<ContactTopic, string> = {
 };
 
 const LOGIN_SCREENSHOTS = [
-  { label: 'Desktop: find the sign-in button', file: 'meld-aan-desktop.png' },
-  { label: 'Mobile, step 1: open the menu', file: 'meld-aan-mobile-1.png' },
-  { label: 'Mobile, step 2: tap the sign-in button', file: 'meld-aan-mobile-2.png' },
+  { label: 'Step 1: Open the menu on mobile', file: 'board-mail-sign-in-1-open-menu.png' },
+  { label: 'Step 2: Select Sign in (Teken in)', file: 'board-mail-sign-in-2-select-sign-in.png' },
+  { label: 'Step 3: Select Continue with Google', file: 'board-mail-sign-in-3-continue-with-google.png' },
 ].map(({ file, label }) => ({
   file, label, path: `/images/login/${file}`,
   contentId: `tygerberg-login-${file}@sdatygerberg.co.za`,

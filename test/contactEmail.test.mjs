@@ -109,7 +109,7 @@ describe('sendContactEmail configuration', () => {
     assert.equal(f.sent[0].attachments.length, 3);
     assert.deepEqual(
       f.sent[0].attachments.map((a) => a.filename),
-      ['meld-aan-desktop.png', 'meld-aan-mobile-1.png', 'meld-aan-mobile-2.png'],
+      ['board-mail-sign-in-1-open-menu.png', 'board-mail-sign-in-2-select-sign-in.png', 'board-mail-sign-in-3-continue-with-google.png'],
     );
     assert.ok(f.sent[0].attachments.every((a) => typeof a.content === 'string' && a.content.length > 0));
     assert.ok(f.sent[0].attachments.every((a) => a.disposition === 'inline' && a.type === 'image/png'));
@@ -125,8 +125,8 @@ describe('sendContactEmail configuration', () => {
     const f = fakeEmail();
     const ASSETS = {
       async fetch(request) {
-        if (request.url.endsWith('desktop.png')) throw new Error('unavailable');
-        if (request.url.endsWith('mobile-1.png')) return new Response('not found', { status: 404 });
+        if (request.url.endsWith('board-mail-sign-in-1-open-menu.png')) throw new Error('unavailable');
+        if (request.url.endsWith('board-mail-sign-in-2-select-sign-in.png')) return new Response('not found', { status: 404 });
         return new Response('<html>not an image</html>', { headers: { 'Content-Type': 'text/html' } });
       },
     };
@@ -142,7 +142,7 @@ describe('sendContactEmail configuration', () => {
     const f = fakeEmail();
     const ASSETS = {
       async fetch(request) {
-        return request.url.endsWith('desktop.png')
+        return request.url.endsWith('board-mail-sign-in-1-open-menu.png')
           ? fakeImages().fetch(request)
           : new Response(null, { status: 404 });
       },
@@ -150,7 +150,7 @@ describe('sendContactEmail configuration', () => {
     await sendContactEmail({ ...baseEnv(), ...f, ASSETS }, fields(), AT);
     assert.equal(f.sent[0].attachments.length, 1);
     assert.equal((f.sent[0].html.match(/src="cid:/g) ?? []).length, 1);
-    assert.match(f.sent[0].html, /meld-aan-mobile-2\.png/);
+    assert.match(f.sent[0].html, /board-mail-sign-in-3-continue-with-google\.png/);
   });
 
   test('escapes visitor content in HTML without changing the text version', async () => {

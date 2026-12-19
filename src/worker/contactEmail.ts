@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { ContactTopic } from './contact';
-import { boardNotificationUrl, renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
+import { renderBoardNotification } from '@cloudkid-labs/sda-church-site-core/board-notification';
 
 export type ContactEmailEnv = {
   /**
@@ -10,8 +10,6 @@ export type ContactEmailEnv = {
    * binding as "email not configured" rather than crashing.
    */
   EMAIL?: SendEmail;
-  /** The site's static assets, without a public Worker subrequest. */
-  ASSETS?: Fetcher;
   /**
    * Where enquiries land. A **verified destination address** on the Cloudflare
    * account — sends to those are free on every plan and skip the sending quota
@@ -97,10 +95,7 @@ const LOGIN_SCREENSHOTS = [
   { label: 'Step 1: Open the menu on mobile', file: 'board-mail-sign-in-1-open-menu.png' },
   { label: 'Step 2: Select Sign in (Teken in)', file: 'board-mail-sign-in-2-select-sign-in.png' },
   { label: 'Step 3: Select Continue with Google', file: 'board-mail-sign-in-3-continue-with-google.png' },
-].map(({ file, label }) => ({
-  file, label, path: `/images/login/${file}`,
-  contentId: `tygerberg-login-${file}@sdatygerberg.co.za`,
-}));
+].map(({ file, label }) => ({ label, path: `/images/login/${file}` }));
 const NOTIFICATION_SITE = {
   name: 'Tygerberg SDA Church',
   origin: SITE_ORIGIN,
@@ -110,40 +105,8 @@ const NOTIFICATION_SITE = {
 };
 
 /**
- * The attachment is optional: all messages include the direct screenshot
- * links. Use the static-assets binding rather than fetching our own site
- * through the public network while handling a contact submission.
- */
-async function loadAttachments(assets: Fetcher | undefined): Promise<EmailAttachment[]> {
-  if (!assets) return [];
-  const images = await Promise.all(LOGIN_SCREENSHOTS.map(async ({ file, path, contentId }) => {
-    try {
-      const res = await assets.fetch(new Request(boardNotificationUrl(SITE_ORIGIN, path)));
-      if (!res.ok || res.headers.get('content-type')?.split(';')[0] !== 'image/png') {
-        throw new Error(`unexpected asset response (${res.status})`);
-      }
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) throw new Error('size');
-      let binary = '';
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      return {
-        disposition: 'inline',
-        contentId,
-        filename: file,
-        type: 'image/png',
-        content: btoa(binary),
-      } satisfies EmailAttachment;
-    } catch {
-      console.error(`contact send: attachment skipped file=${file}`);
-      return null;
-    }
-  }));
-  return images.filter((image) => image !== null);
-}
-
-/**
  * Emails one validated submission to the church: the full enquiry plus the
- * login link to the Gmail receivers, with the login screenshots attached;
+ * login link and hosted sign-in screenshots to the Gmail receivers;
  * the same full enquiry to the church-controlled archive address for the R2
  * record. Either may fail without failing the other — the archive is
  * best-effort, but a failed notification fails the channel because nobody
@@ -175,11 +138,12 @@ export async function sendContactEmail(
       ` archive=${CONTACT_EMAIL_BCC ?? 'unset'} topic=${fields.topic}` +
       ` record=${recordId ?? 'absent'}`,
   );
-  const attachments = await loadAttachments(env.ASSETS);
+  // Use the public HTTPS screenshots in the body rather than CID parts,
+  // which some mail clients render as broken images or separate attachments.
   const { subject, text, html } = renderBoardNotification(
     NOTIFICATION_SITE,
     { name: fields.name, email: fields.email, phone: fields.phone, message: fields.message, topic: label, submittedAt, recordId },
-    { inlineContentIds: attachments.flatMap((image) => image.contentId ? [image.contentId] : []) },
+    { showHostedImages: true },
   );
   let notified = 0;
   for (const to of recipients) {
@@ -190,7 +154,6 @@ export async function sendContactEmail(
         subject,
         text,
         html,
-        ...(attachments.length > 0 ? { attachments } : {}),
       });
       notified++;
       console.log(`contact send: notified in ${Date.now() - startedAt}ms to=${to}`);

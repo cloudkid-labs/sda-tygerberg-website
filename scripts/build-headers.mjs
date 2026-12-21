@@ -76,6 +76,7 @@ const CSP = [
   "default-src 'self'",
   "base-uri 'self'",
   "object-src 'none'",
+  "media-src 'self'",
   // Same-origin: the homepage frames /map/, and nothing else may frame us.
   "frame-ancestors 'self'",
   "form-action 'self'",

@@ -112,6 +112,7 @@ jobs:
           # in the HTML). Unset means no widget; the Worker skips its half where
           # its secret is unset too. C-21.
           PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.PUBLIC_TURNSTILE_SITE_KEY }}
+          PUBLIC_GALLERY_ENABLED: ${{ vars.PUBLIC_GALLERY_ENABLED }}
           # Transforms stay on here: the sdatygerberg.co.za zone has Image
           # Resizing (enabled 2026-09-08, C-61). PUBLIC_IMAGE_CDN=false is the
           # escape hatch for a zone without it.

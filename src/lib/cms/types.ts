@@ -127,8 +127,9 @@ export type PublicPage = Omit<Page, 'status' | 'updatedBy' | 'updatedAt'>;
 export type PublicEventPage = { slug: string; title: L10n; eyebrow: L10n; intro: L10n };
 
 export type HomePayload = {
+  galleries?: import('../gallery').GallerySummary[];
   asOf: string;
-  build: { imageCdn: boolean };
+  build: { imageCdn: boolean; gallery?: boolean };
   events: PublicEvent[];
   heads: PublicHead[];
   eventPages: PublicEventPage[];

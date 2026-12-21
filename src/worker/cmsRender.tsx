@@ -4,6 +4,7 @@ import { ThisWeek } from '../components/react/ThisWeek';
 import { EventPages } from '../components/react/EventPages';
 import { AboutCarousel } from '../components/react/AboutCarousel';
 import { CmsPageView } from '../components/react/CmsPageView';
+import { GalleryPreview } from '../components/react/GalleryPreview';
 import type { HomePayload, PublicPage } from '../lib/cms/types';
 
 /**
@@ -45,6 +46,14 @@ export function renderAboutSection(payload: HomePayload): string {
   return withoutHoistedHints(renderToString(
     <LanguageProvider>
       <AboutCarousel heads={payload.heads} cdnEnabled={payload.build.imageCdn} />
+    </LanguageProvider>,
+  ));
+}
+
+export function renderGallerySection(payload: HomePayload): string {
+  return withoutHoistedHints(renderToString(
+    <LanguageProvider>
+      <GalleryPreview galleries={payload.galleries ?? []} />
     </LanguageProvider>,
   ));
 }

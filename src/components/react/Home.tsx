@@ -39,7 +39,7 @@ export function Home({ latestVideo = null }: { latestVideo?: LatestVideo | null 
           <AboutCarousel heads={cms.heads} cdnEnabled={cms.build.imageCdn} />
           <BeliefsSummary />
           <GetInvolved />
-          <Resources />
+          <Resources galleries={cms.build.gallery ? cms.galleries ?? [] : undefined} />
           <FirstVisit />
           <VisitMap />
         </main>

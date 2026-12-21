@@ -1,3 +1,4 @@
+import { moveItem } from '@cloudkid-labs/sda-church-site-core/cms-reorder';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../../../context/LanguageContext';
 import { cmsCopy, fill } from '../../../data/cmsCopy';
@@ -296,9 +297,7 @@ export function CmsEvents({ onOpenPage }: { onOpenPage?: (slug: string) => void 
   async function move(index: number, dir: -1 | 1) {
     const j = index + dir;
     if (j < 0 || j >= items.length) return;
-    const list = strip(items);
-    [list[index], list[j]] = [list[j], list[index]];
-    await save(list, null);
+    await save(moveItem(strip(items), index, dir), null);
   }
 
   async function remove() {

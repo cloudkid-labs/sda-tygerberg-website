@@ -447,3 +447,9 @@ Tygerberg uses Core 1.3's configurable `NewsletterSignup` component. Localized f
 The Worker keeps Tygerberg's site-specific integration: it verifies Turnstile, enforces the per-IP rate limit, and adds consented contacts to the configured Brevo list. Production uses list ID 4 and the `BREVO_API_KEY` Worker secret; the secret never reaches the client. Without the public site key or Worker settings the form remains hidden. Existing Brevo unsubscribe and blocklist state is preserved. Devtest must use a separate Brevo list and credentials.
 
 Before announcing signup, verify the unsubscribe flow and that the sending domain and campaign sender are configured in Brevo. This endpoint subscribes contacts; it does not send campaigns or confirmation emails.
+
+### Gallery photos and videos
+
+Board members can create a gallery in **Members → Photo galleries**, upload a JPEG/PNG cover and optional MP4 videos, then publish. The homepage only shows published galleries, in rows of three. **Load More** reveals the next row; **All Galleries** opens the archive. Set `PUBLIC_GALLERY_ENABLED=false` to hide the homepage preview and its navigation link in a build.
+
+Video clips can be up to three minutes and 25 MiB each. The Worker uses Cloudflare’s Media binding to resize each upload to fit 960×540 without upscaling. Clips longer than a minute play as labelled parts. Keep `IMAGES` and `MEDIA` configured on production and devtest; each environment continues to use its own private CMS R2 bucket. Published clips are served only while their gallery is published; drafts and upload operations are restricted to authenticated members.

@@ -25,7 +25,11 @@ import { ensureSeedPage, liveSlugs, readEventPages, readEvents, readHeads, readP
  * the test suite can run.
  */
 
+import { publicGalleryList } from './gallery';
+import type { GallerySummary } from '../lib/gallery';
+
 export type Renderers = {
+  gallery?: (p: HomePayload) => string;
   week: (p: HomePayload) => string;
   events: (p: HomePayload) => string;
   about: (p: HomePayload) => string;
@@ -67,9 +71,9 @@ function payloadRange(html: string, id: string): { open: [number, number]; body:
  */
 export function rewriteHome(
   html: string,
-  live: { events: ChurchEvent[]; heads: DepartmentHead[]; eventPages?: PublicEventPage[] },
+  live: { events: ChurchEvent[]; heads: DepartmentHead[]; eventPages?: PublicEventPage[]; galleries?: GallerySummary[] },
   asOf: string,
-  render: Pick<Renderers, 'week' | 'events' | 'about'>,
+  render: Pick<Renderers, 'week' | 'events' | 'about' | 'gallery'>,
 ): string | null {
   const script = payloadRange(html, HOME_PAYLOAD_ID);
   if (!script) return null;
@@ -81,6 +85,8 @@ export function rewriteHome(
   }
   const payload = homePayload(live.events, live.heads, asOf, built.build, live.eventPages ?? []);
 
+  const gallery = built.build.gallery && render.gallery ? findElement(html, /<section id="galery"/, 'section') : null;
+  if (gallery) payload.galleries = live.galleries ?? [];
   const week = findElement(html, /<section id="week"/, 'section');
   const events = findElement(html, /<section id="geleenthede"/, 'section');
   const about = findElement(html, /<section id="oor"/, 'section');
@@ -96,6 +102,7 @@ export function rewriteHome(
     [events, eventsHtml],
     [about, aboutHtml],
   ];
+  if (gallery && render.gallery) edits.push([gallery, render.gallery(payload)]);
   edits.sort((a, b) => b[0][0] - a[0][0]);
   let out = html;
   for (const [range, content] of edits) out = replaceRange(out, range, content);
@@ -171,15 +178,21 @@ export type PublicEnv = CmsStoreEnv & { ASSETS: Fetcher };
 export async function serveHome(
   request: Request,
   env: PublicEnv,
-  render: Pick<Renderers, 'week' | 'events' | 'about'>,
+  render: Pick<Renderers, 'week' | 'events' | 'about' | 'gallery'>,
   now = new Date(),
 ): Promise<Response> {
   const asset = await env.ASSETS.fetch(env.CMS ? unconditional(request, '/') : request);
   if (!env.CMS || request.method !== 'GET' || asset.status !== 200) return asset;
   try {
-    const [{ doc: events }, { doc: heads }, eventPages] = await Promise.all([readEvents(env.CMS), readHeads(env.CMS), readEventPages(env.CMS)]);
+    const [{ doc: events }, { doc: heads }, eventPages, galleries] = await Promise.all([
+      readEvents(env.CMS), readHeads(env.CMS), readEventPages(env.CMS),
+      render.gallery ? publicGalleryList(env.CMS).catch(error => {
+        console.error('gallery: homepage list unavailable', error);
+        return [];
+      }) : [],
+    ]);
     const html = await asset.clone().text();
-    const out = rewriteHome(html, { events: events.items, heads: heads.items, eventPages }, johannesburgDate(now), render);
+    const out = rewriteHome(html, { events: events.items, heads: heads.items, eventPages, galleries }, johannesburgDate(now), render);
     if (out === null) {
       console.error('cms: homepage markers missing — serving the build');
       return asset;
@@ -238,12 +251,16 @@ export async function serveSitemap(request: Request, env: PublicEnv): Promise<Re
   const asset = await env.ASSETS.fetch(request);
   if (!env.CMS || asset.status !== 200) return asset;
   try {
-    const slugs = await liveSlugs(env.CMS);
-    if (slugs.length === 0) return asset;
+    const [slugs, galleries] = await Promise.all([
+      liveSlugs(env.CMS), publicGalleryList(env.CMS).catch(() => []),
+    ]);
+    if (slugs.length === 0 && galleries.length === 0) return asset;
     const xml = await asset.clone().text();
     const origin = /<loc>(https?:\/\/[^/<]+)\//.exec(xml)?.[1];
     if (!origin || !xml.includes('</urlset>')) return asset;
-    const entries = slugs.map((s) => `<url><loc>${origin}/${s}/</loc><priority>0.5</priority></url>`).join('');
+    const entries = slugs.map((s) => `<url><loc>${origin}/${s}/</loc><priority>0.5</priority></url>`)
+      .concat(galleries.map(g => `<url><loc>${origin}/gallery/${g.slug}/</loc><priority>0.4</priority></url>`))
+      .join('');
     const headers = new Headers(asset.headers);
     headers.delete('content-length');
     headers.delete('etag');

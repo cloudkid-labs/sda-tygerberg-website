@@ -17,6 +17,7 @@ export function r2Mock() {
     httpEtag: `"${entry.etag}"`,
     size: entry.bytes.length,
     httpMetadata: entry.httpMetadata,
+    customMetadata: entry.customMetadata,
     get body() {
       return new Response(entry.bytes).body;
     },
@@ -38,9 +39,11 @@ export function r2Mock() {
     store,
     keys: () => [...store.keys()].sort(),
     bytes: (key) => store.get(key)?.bytes,
-    async get(key) {
+    async get(key, { range } = {}) {
       const entry = store.get(key);
-      return entry ? objectOf(key, entry) : null;
+      if (!entry) return null;
+      if (!range) return objectOf(key, entry);
+      return objectOf(key, { ...entry, bytes: entry.bytes.slice(range.offset, range.offset + range.length) });
     },
     async head(key) {
       const entry = store.get(key);
@@ -54,19 +57,22 @@ export function r2Mock() {
       if (opts.onlyIf?.etagMatches && current?.etag !== opts.onlyIf.etagMatches) return null;
       const dnm = opts.onlyIf?.etagDoesNotMatch;
       if (dnm && current && (dnm === '*' || current.etag === dnm)) return null;
-      const entry = { bytes, etag: `e${++etagSeq}`, httpMetadata: opts.httpMetadata ?? {} };
+      const entry = { bytes, etag: `e${++etagSeq}`, httpMetadata: opts.httpMetadata ?? {}, customMetadata: opts.customMetadata };
       store.set(key, entry);
       return objectOf(key, entry);
     },
-    async delete(key) {
-      store.delete(key);
+    async delete(keys) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) store.delete(key);
     },
-    async list({ prefix = '', limit = 1000, cursor } = {}) {
-      const all = [...store.keys()].filter((k) => k.startsWith(prefix)).sort();
-      const start = cursor ? Number(cursor) : 0;
-      const page = all.slice(start, start + limit);
-      const truncated = start + limit < all.length;
-      return { objects: page.map((key) => ({ key })), truncated, cursor: truncated ? String(start + limit) : undefined };
+    async list({ prefix = '', limit = 1000, cursor, include } = {}) {
+      const all = [...store.keys()].filter(k => k.startsWith(prefix) && (!cursor || k > cursor)).sort();
+      const page = all.slice(0, limit);
+      const truncated = page.length < all.length;
+      return {
+        objects: page.map(key => include?.includes('customMetadata') ? objectOf(key, store.get(key)) : { key }),
+        truncated,
+        cursor: truncated ? page.at(-1) : undefined,
+      };
     },
   };
 }

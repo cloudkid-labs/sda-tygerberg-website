@@ -28,5 +28,6 @@ export function readJsonScript<T>(id: string): T | null {
 export function buildHomePayload(): HomePayload {
   return homePayload(seedEvents(), seedHeads(), import.meta.env.PUBLIC_BUILD_DATE, {
     imageCdn: import.meta.env.PUBLIC_IMAGE_CDN !== 'false',
+    gallery: import.meta.env.PUBLIC_GALLERY_ENABLED !== 'false',
   });
 }

@@ -15,7 +15,7 @@
  * Runs in CI after `npm run build`.
  */
 import { readFileSync } from 'node:fs';
-import { renderAboutSection, renderEventsSection, renderPageRoot, renderWeekSection } from '../src/worker/cmsRender.tsx';
+import { renderAboutSection, renderEventsSection, renderGallerySection, renderPageRoot, renderWeekSection } from '../src/worker/cmsRender.tsx';
 import { findElement } from '../src/worker/cmsPublic.ts';
 
 const read = (path) => readFileSync(new URL(`../dist/${path}`, import.meta.url), 'utf8');
@@ -49,6 +49,8 @@ const payload = payloadOf(home, 'cms-home');
 check('homepage #week', slice(home, /<section id="week"/, 'section'), renderWeekSection(payload));
 check('homepage #geleenthede', slice(home, /<section id="geleenthede"/, 'section'), renderEventsSection(payload));
 check('homepage #oor', slice(home, /<section id="oor"/, 'section'), renderAboutSection(payload));
+
+if (payload.build.gallery) check('homepage #galery', slice(home, /<section id="galery"/, 'section'), renderGallerySection(payload));
 
 const shell = read('page-shell/index.html');
 const shellPayload = payloadOf(shell, 'cms-page');

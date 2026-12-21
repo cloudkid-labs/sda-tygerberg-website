@@ -20,8 +20,10 @@ import { requestFacts, requestLogEntry } from './requestLog';
 import { isLegacyBoardPath, isMembersPath, legacyBoardRedirect, membersGate, noAccess } from './members';
 import { handleCms, type CmsEnv } from './cms';
 import { serveMedia } from './cmsMedia';
+import { serveGalleryPhoto, serveGalleryVideo } from './gallery';
+import { serveGalleryPage } from './galleryPublic';
 import { serveCmsPage, serveHome, serveSitemap } from './cmsPublic';
-import { renderAboutSection, renderEventsSection, renderPageRoot, renderWeekSection } from './cmsRender';
+import { renderAboutSection, renderEventsSection, renderGallerySection, renderPageRoot, renderWeekSection } from './cmsRender';
 import { withSettings } from './settings';
 
 export type Env = LiveStatusEnv &
@@ -38,7 +40,7 @@ export type Env = LiveStatusEnv &
   };
 
 /** The React renders the Worker writes into built pages — C-70. */
-const RENDER = { week: renderWeekSection, events: renderEventsSection, about: renderAboutSection, page: renderPageRoot };
+const RENDER = { week: renderWeekSection, events: renderEventsSection, about: renderAboutSection, gallery: renderGallerySection, page: renderPageRoot };
 
 /**
  * A headshot master, but not one of the pre-resized copies under `fallback/`.
@@ -202,6 +204,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 
   if (pathname.startsWith('/api/cms/')) {
     return handleCms(request, env);
+  }
+
+  if (pathname.startsWith('/media/gallery/')) {
+    return /\/clip(?:-[23])?\.mp4$/.test(pathname) ? serveGalleryVideo(request, env) : serveGalleryPhoto(request, env, ctx);
+  }
+
+  if (pathname === '/gallery' || pathname.startsWith('/gallery/')) {
+    return serveGalleryPage(request, env);
   }
 
   if (pathname.startsWith('/media/')) {

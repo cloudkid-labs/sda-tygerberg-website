@@ -301,6 +301,23 @@ async function uploadVideo(request: Request, env: GalleryEnv, bucket: R2Bucket, 
   return conflict();
 }
 
+// The CMS authenticates the member before invoking this reader. Keep gallery JSON
+// bounded even if Content-Length was absent or understated; other CMS readers are unchanged.
+export async function readGalleryJson(request: Request) {
+  if (!(request.headers.get('content-type') ?? '').includes('application/json')) {
+    return { ok: false, response: json({ ok: false, outcome: 'invalid', errors: ['origin'] }, 403) } as const;
+  }
+  const bytes = await boundedBytes(request, 2 * 1024 * 1024);
+  if (!bytes) return { ok: false, response: json({ ok: false, outcome: 'size' }, 413) } as const;
+  try {
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      return { ok: true, body: body as Record<string, unknown> } as const;
+    }
+  } catch { /* invalid JSON */ }
+  return { ok: false, response: json({ ok: false, outcome: 'invalid' }, 400) } as const;
+}
+
 type ReadBody = (request: Request) => Promise<
   { ok: true; body: Record<string, unknown> } | { ok: false; response: Response }
 >;

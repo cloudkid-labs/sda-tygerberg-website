@@ -789,3 +789,21 @@ test('three-minute clips publish complete renditions, not drafts or extra parts'
   assert.equal((await f.admin('PATCH', { rev: unpublished.rev, action: 'delete' })).status, 200);
   assert.equal(f.bucket.keys().filter(key => key.startsWith('galleries/videos/')).length, 0);
 });
+
+
+test('gallery JSON upload enforces its streaming size limit without Content-Length', async () => {
+  const f = await fixture();
+  let canceled = false;
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(1 * 1024 * 1024)); },
+    cancel() { canceled = true; },
+  });
+  const cookie = '__Host-kerkraad=' + await signSession(editor, secret);
+  const response = await worker.fetch(new Request(origin + api, {
+    method: 'PUT', body, duplex: 'half',
+    headers: { origin, 'Content-Type': 'application/json', cookie },
+  }), f.env, { waitUntil() {} });
+  assert.equal(response.status, 413);
+  assert.equal(canceled, true);
+  assert.equal(f.bucket.keys().includes(recordKey), false);
+});

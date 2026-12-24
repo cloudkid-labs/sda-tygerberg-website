@@ -1,3 +1,4 @@
+import { removeBoardMailTrashItem } from '@cloudkid-labs/sda-church-site-core/board-mail';
 import { useCallback, useEffect, useState } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { boardCopy, FROM_ADDRESSES, type BoardCopy } from '../../data/boardCopy';
@@ -162,6 +163,7 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
   const [phase, setPhase] = useState<Phase>('loading');
   const [email, setEmail] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
+  const [canManageMail, setCanManageMail] = useState(false);
   const [allowedSenders, setAllowedSenders] = useState<string[]>([]);
   const [view, setView] = useState<View>('inbox');
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -360,9 +362,10 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
           setPhase('signed-out');
           return;
         }
-        const data = (await res.json()) as { email?: string; admin?: boolean; allowedFrom?: string[] };
+        const data = (await res.json()) as { email?: string; admin?: boolean; canManageMail?: boolean; allowedFrom?: string[] };
         setEmail(data.email ?? '');
         setIsAdmin(data.admin === true);
+        setCanManageMail(data.canManageMail === true);
         const allowed = Array.isArray(data.allowedFrom) ? data.allowedFrom : FROM_ADDRESSES;
         setAllowedSenders(allowed);
         if (allowed.length > 0 && !allowed.includes(from)) setFrom(allowed[0]);
@@ -384,9 +387,9 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
   }, [loadInbox, loadSent, openMessage, openSentMessage]);
 
 
-  /** Admin-only: trashes the open thread, or permanently deletes it from the trash. */
+  /** Trash mail only within the permission returned by the Worker. */
   async function deleteThread() {
-    if (!openThread && !openSent) return;
+    if (!canManageMail || (!openThread && !openSent)) return;
     if (openThread && openThread.trashedAt) {
       await permanentDelete(openThread.id, 'inbox');
       return;
@@ -441,6 +444,7 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
   }
 
   async function restoreThread(id: string, source: 'inbox' | 'sent') {
+    if (!canManageMail || deletingId) return;
     setDeletingId(id);
     setDeleteError(null);
     try {
@@ -452,7 +456,8 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
         setOpenSent(openSent?.id === id ? null : openSent);
         setOpenId(null);
         setOpenSentId(null);
-        void loadTrash();
+        setTrashItems((items) => removeBoardMailTrashItem(items, id, source));
+        await Promise.all([loadTrash(), source === 'inbox' ? loadInbox() : loadSent()]);
       } else {
         const data = (await res.json().catch(() => ({}))) as { outcome?: string };
         setDeleteError(data.outcome === 'forbidden' ? 'forbidden' : 'trash');
@@ -465,7 +470,7 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
   }
 
   async function permanentDelete(id: string, source: 'inbox' | 'sent') {
-    if (!window.confirm(t.deletePermanentlyConfirm)) return;
+    if (!canManageMail || deletingId || !window.confirm(t.deletePermanentlyConfirm)) return;
     setDeletingId(id);
     setDeleteError(null);
     try {
@@ -473,10 +478,12 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
       if (res.ok) {
         setThreads((ts) => ts.filter((x) => x.id !== id));
         setSentItems((ts) => ts.filter((x) => x.id !== id));
+        setTrashItems((items) => removeBoardMailTrashItem(items, id, source));
         setOpenThread(null);
         setOpenSent(null);
         setOpenId(null);
         setOpenSentId(null);
+        await loadTrash();
       } else {
         const data = (await res.json().catch(() => ({}))) as { outcome?: string };
         setDeleteError(data.outcome === 'forbidden' ? 'forbidden' : 'trash');
@@ -774,7 +781,7 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
                               {t.noEmailBody}
                             </p>
                           )}
-                          {isAdmin && (
+                          {canManageMail && (
                             <div className="mt-8 border-t border-subtle pt-4">
                               {deleteError && (
                                 <p className="mb-3 rounded-card border border-subtle bg-cream-card px-4 py-3 text-[14.5px] text-slate">
@@ -921,7 +928,7 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
                             </div>
                           )}
                           <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{displayEmailText(openSent.body)}</p>
-                          {isAdmin && (
+                          {canManageMail && (
                             <div className="mt-8 border-t border-subtle pt-4">
                               {openSent.trashedAt ? (
                                 <div className="flex gap-2">
@@ -963,6 +970,9 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
 
               {view === 'trash' && (
                 <div>
+                  {deleteError && (
+                    <p role="alert" className="mb-4 rounded-card border border-subtle bg-cream-card px-4 py-3 text-[14.5px] text-slate">{errorText[deleteError]}</p>
+                  )}
                   {trashLoading && (
                     <div aria-hidden="true" className="grid gap-3">
                       {[0, 1, 2].map((i) => (
@@ -1014,11 +1024,11 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
                               <dd className="tabular-nums text-slate">{fmtDate(x.date)}</dd>
                             </div>
                           </dl>
-                          <div className="mt-auto grid gap-2 pt-5">
+                          {canManageMail && <div className="mt-auto grid gap-2 pt-5">
                             <button
                               type="button"
                               onClick={() => restoreThread(x.id, x.source)}
-                              disabled={deletingId === x.id}
+                              disabled={deletingId !== null}
                               className="w-full rounded-pill border-[1.5px] border-navy px-4 py-2.5 text-[13px] font-bold text-navy transition-colors hover:bg-navy hover:text-white disabled:opacity-60"
                             >
                               {deletingId === x.id ? t.restoring : t.restoreLabel}
@@ -1026,12 +1036,12 @@ export function BoardMail({ onUnread }: { onUnread?: (count: number) => void }) 
                             <button
                               type="button"
                               onClick={() => permanentDelete(x.id, x.source)}
-                              disabled={deletingId === x.id}
+                              disabled={deletingId !== null}
                               className="w-full rounded-pill border-[1.5px] border-orange px-4 py-2.5 text-[13px] font-bold text-orange transition-colors hover:bg-orange hover:text-white disabled:opacity-60"
                             >
-                              {t.deletePermanently}
+                              {deletingId === x.id ? t.deletingPermanently : t.deletePermanently}
                             </button>
-                          </div>
+                          </div>}
                         </li>
                       ))}
                     </ul>

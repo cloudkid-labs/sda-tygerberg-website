@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
-import { verifySession, isAdmin, isAdminOnlyEmail, isSuperAdmin, allowedFrom, senders, type AuthEnv } from './auth';
+import { isBoardMailMutationOrigin, canPermanentlyDeleteBoardMail } from '@cloudkid-labs/sda-church-site-core/board-mail';
+import { verifySession, canManageBoardMail, isAdmin, isAdminOnlyEmail, isSuperAdmin, allowedFrom, senders, type AuthEnv } from './auth';
 import { sendViaBrevoWithId, storeSent, type MailSendEnv, type SentItem } from './mailSend';
 import { isUnread, isWebsiteThread } from '../lib/mailUnread';
 import { mailHtml, LOGO_REMOTE_URL } from './signature';
@@ -139,12 +140,14 @@ async function findSubmissionKey(env: InboxEnv, id: string): Promise<string | nu
 async function findObjectKey(env: InboxEnv, id: string): Promise<string | null> {
   if (!id || id.includes('/') || id.includes('..')) return null;
   if (!env.SUBMISSIONS) return null;
+  let found: string | null = null;
   for (const prefix of ['submissions/', 'sent/']) {
     const listed = await env.SUBMISSIONS.list({ prefix, limit: 1000 });
-    const hit = listed.objects.map((o) => o.key).find((k) => k.endsWith(`-${id}.json`));
-    if (hit) return hit;
+    const hits = listed.objects.map((o) => o.key).filter((k) => k.endsWith(`-${id}.json`));
+    if (listed.truncated || hits.length > 1 || (found && hits.length)) return null;
+    if (hits.length) found = hits[0];
   }
-  return null;
+  return found;
 }
 
 /**
@@ -186,10 +189,22 @@ export async function handleInboxList(request: Request, env: InboxEnv): Promise<
   return json({ ok: true, items }, 200);
 }
 
+/** Refuse malformed or hidden records before changing storage. */
+function canManageRecord(env: InboxEnv, email: string, key: string, item: Submission | SentItem, id: string): boolean {
+  if (!item || item.id !== id) return false;
+  if (key.startsWith('submissions/')) {
+    const thread = item as Submission;
+    return isWebsiteThread(thread) && canSeeThread(env, email, thread);
+  }
+  const sent = item as SentItem;
+  return typeof sent.from === 'string' && Array.isArray(sent.to) &&
+    sent.to.every((address) => typeof address === 'string') && canSeeSent(env, email, sent);
+}
+
 /**
  * PUT /api/mail/trash?id= — soft-deletes the thread by stamping trashedAt;
- * with `&restore=1`, clears the stamp instead. Admin only, like permanent
- * delete. The copy stays in R2 until permanent delete removes it.
+ * with `&restore=1`, clears the stamp instead. Mailbox-scoped; the copy
+ * stays in R2 until permanent delete removes it.
  */
 export async function handleInboxTrash(request: Request, env: InboxEnv): Promise<Response> {
   const session = await verifySession(request, env);
@@ -200,7 +215,7 @@ export async function handleInboxTrash(request: Request, env: InboxEnv): Promise
     );
   }
   if (!env.SUBMISSIONS) return json({ ok: false, outcome: 'not-configured' }, 503);
-  if (!isAdmin(env, session.email)) {
+  if (!canManageBoardMail(env, session.email) || !isBoardMailMutationOrigin(request)) {
     return json({ ok: false, outcome: 'forbidden' }, 403);
   }
   if (request.method !== 'PUT') {
@@ -215,9 +230,14 @@ export async function handleInboxTrash(request: Request, env: InboxEnv): Promise
   if (!key) return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
   const obj = await env.SUBMISSIONS.get(key);
   if (!obj) return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
-  const item = (await obj.json()) as Submission;
+  const item = await obj.json<Submission | SentItem | null>().catch(() => null);
+  if (!item || !canManageRecord(env, session.email, key, item, id)) {
+    return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
+  }
   item.trashedAt = restore ? undefined : new Date().toISOString();
-  await env.SUBMISSIONS.put(key, JSON.stringify(item));
+  if (!await env.SUBMISSIONS.put(key, JSON.stringify(item), { onlyIf: { etagMatches: obj.etag } })) {
+    return json({ ok: false, outcome: 'conflict' }, 409);
+  }
   console.log(`inbox: ${restore ? 'restored' : 'trashed'} key=${key} by=${session.email}`);
   return json({ ok: true }, 200);
 }
@@ -262,9 +282,9 @@ export async function handleInboxMessage(request: Request, env: InboxEnv): Promi
 }
 
 /**
- * DELETE /api/mail/message?id= — removes the thread from R2. Admin list only:
- * everyone else gets 403, signed out or not, so the endpoint leaks nothing
- * about which ids exist.
+ * DELETE /api/mail/message?id= — permanently removes a trashed item from
+ * the caller's authorised mailbox. Hidden records remain indistinguishable
+ * from missing records.
  */
 export async function handleInboxDelete(request: Request, env: InboxEnv): Promise<Response> {
   const session = await verifySession(request, env);
@@ -275,7 +295,7 @@ export async function handleInboxDelete(request: Request, env: InboxEnv): Promis
     );
   }
   if (!env.SUBMISSIONS) return json({ ok: false, outcome: 'not-configured' }, 503);
-  if (!isAdmin(env, session.email)) {
+  if (!canManageBoardMail(env, session.email) || !isBoardMailMutationOrigin(request)) {
     return json({ ok: false, outcome: 'forbidden' }, 403);
   }
   const id = str(new URL(request.url).searchParams.get('id'));
@@ -284,6 +304,14 @@ export async function handleInboxDelete(request: Request, env: InboxEnv): Promis
   }
   const key = await findObjectKey(env, id);
   if (!key) return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
+  if (request.method !== 'DELETE') return json({ ok: false, outcome: 'invalid', errors: ['method'] }, 405);
+  const obj = await env.SUBMISSIONS.get(key);
+  if (!obj) return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
+  const item = await obj.json<Submission | SentItem | null>().catch(() => null);
+  if (!item || !canManageRecord(env, session.email, key, item, id)) {
+    return json({ ok: false, outcome: 'invalid', errors: ['id'] }, 404);
+  }
+  if (!canPermanentlyDeleteBoardMail(item, true)) return json({ ok: false, outcome: 'conflict' }, 409);
   await env.SUBMISSIONS.delete(key);
   console.log(`inbox: deleted key=${key} by=${session.email}`);
   return json({ ok: true }, 200);
